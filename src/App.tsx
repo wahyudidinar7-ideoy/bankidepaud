@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   Bookmark,
   Check,
+  FileDown,
   FileSpreadsheet,
   FileText,
   Lightbulb,
@@ -35,6 +36,7 @@ import {
   getAgeLabel,
 } from './types/paud';
 import {
+  exportActivitiesToCSV,
   exportActivitiesToExcel,
   exportActivitiesToPDF,
 } from './utils/exporters';
@@ -352,6 +354,23 @@ export default function App() {
                 </button>
                 <button
                   type="button"
+                  onClick={() => {
+                    exportActivitiesToCSV(
+                      filteredActivities,
+                      `bank-ide-paud-sikur-v2-${selectedAge}.csv`
+                    );
+                    showToast(
+                      `${filteredActivities.length} ide diekspor ke CSV siap unggah ke sikur-v2.vercel.app.`
+                    );
+                  }}
+                  disabled={filteredActivities.length === 0}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <FileDown className="h-4 w-4 text-emerald-700" aria-hidden="true" />
+                  Ekspor CSV (SIKUR)
+                </button>
+                <button
+                  type="button"
                   onClick={() =>
                     exportActivitiesToExcel(
                       filteredActivities,
@@ -571,7 +590,13 @@ export default function App() {
         )}
 
         {activeTab === 'guide' && (
-          <LoosePartsGuideView allActivities={allActivities} />
+          <LoosePartsGuideView
+            allActivities={allActivities}
+            onImportActivities={(imported) => {
+              setCustomActivities((prev) => [...imported, ...prev]);
+              showToast(`${imported.length} ide kegiatan berhasil diimpor dari CSV.`);
+            }}
+          />
         )}
       </main>
 

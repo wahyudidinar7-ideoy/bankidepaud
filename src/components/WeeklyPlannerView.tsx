@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   Check,
   Copy,
+  FileDown,
   FileSpreadsheet,
   FileText,
   Plus,
@@ -16,6 +17,7 @@ import {
   getAgeLabel,
 } from '../types/paud';
 import {
+  exportActivitiesToCSV,
   exportWeeklyToExcel,
   exportWeeklyToPDF,
   formatWeeklyCopyText,
@@ -121,6 +123,24 @@ export const WeeklyPlannerView: React.FC<WeeklyPlannerViewProps> = ({
                 Salin Teks Lengkap
               </>
             )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              const ordered = DAYS_OF_WEEK.flatMap((d) =>
+                entries
+                  .filter((e) => e.hari === d)
+                  .map((e) => activityMap.get(e.activityId))
+                  .filter((a): a is PlayActivity => Boolean(a))
+              );
+              exportActivitiesToCSV(ordered, 'laporan-mingguan-sikur-v2.csv');
+            }}
+            disabled={entries.length === 0}
+            className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-40 transition-colors whitespace-nowrap shrink-0"
+          >
+            <FileDown className="h-4 w-4 text-emerald-700" aria-hidden="true" />
+            Ekspor CSV (SIKUR)
           </button>
 
           <button

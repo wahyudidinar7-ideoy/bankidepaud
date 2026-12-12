@@ -2,12 +2,246 @@ import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import * as XLSX from 'xlsx';
 import {
+  AgeGroup,
+  CapaianElement,
   DAYS_OF_WEEK,
   PlayActivity,
+  SENTRA_LIST,
+  SentraType,
+  TEMA_LIST,
+  TemaType,
   WeeklyEntry,
   WeeklyReportMeta,
   getAgeLabel,
 } from '../types/paud';
+
+const SIKUR_CSV_HEADERS = [
+  'No',
+  'Nama Kegiatan Main',
+  'Kelompok Usia',
+  'Sentra / Area',
+  'Tema',
+  'Subtema',
+  'Durasi (Menit)',
+  'Alat & Bahan Loose Parts',
+  'Tujuan Capaian Anak',
+  'Langkah-langkah Ringkas',
+  'Pertanyaan Pemantik',
+];
+
+function csvEscapeCell(value: string | number): string {
+  const normalized = String(value ?? '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  return `"${normalized.replace(/"/g, '""')}"`;
+}
+
+export function formatActivitiesToSikurCSV(activities: PlayActivity[]): string {
+  const headerRow = SIKUR_CSV_HEADERS.map(csvEscapeCell).join(',');
+  const dataRows = activities.map((act, index) => {
+    const rowValues = [
+      index + 1,
+      act.namaKegiatan,
+      getAgeLabel(act.usia),
+      act.sentra,
+      act.tema,
+      act.subTema,
+      act.durasiMenit,
+      act.looseParts.map((lp, i) => `${i + 1}. ${lp}`).join('\n'),
+      act.tujuanCapaian.map((tc) => `[${tc.elemen}] ${tc.deskripsi}`).join('\n'),
+      act.langkahRingkas.map((l) => `${l.tahap}: ${l.instruksi}`).join('\n'),
+      act.pertanyaanPemantik.join('\n'),
+    ];
+    return rowValues.map(csvEscapeCell).join(',');
+  });
+
+  return '\uFEFF' + [headerRow, ...dataRows].join('\r\n');
+}
+
+export function exportActivitiesToCSV(
+  activities: PlayActivity[],
+  filename = 'bank-ide-paud-sikur-v2.csv'
+): void {
+  const csvContent = formatActivitiesToSikurCSV(activities);
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.style.display = 'none';
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function parseCSVRows(raw: string): string[][] {
+  const text = raw.replace(/^\uFEFF/, '');
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let field = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') {
+          field += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        field += ch;
+      }
+    } else {
+      if (ch === '"') {
+        inQuotes = true;
+      } else if (ch === ',') {
+        row.push(field);
+        field = '';
+      } else if (ch === '\r') {
+        if (text[i + 1] === '\n') i++;
+        row.push(field);
+        rows.push(row);
+        row = [];
+        field = '';
+      } else if (ch === '\n') {
+        row.push(field);
+        rows.push(row);
+        row = [];
+        field = '';
+      } else {
+        field += ch;
+      }
+    }
+  }
+
+  if (field.length > 0 || row.length > 0) {
+    row.push(field);
+    rows.push(row);
+  }
+
+  return rows.filter((r) => r.some((cell) => cell.trim().length > 0));
+}
+
+export function parseSikurCSV(csvText: string): PlayActivity[] {
+  const rows = parseCSVRows(csvText);
+  if (rows.length < 2) return [];
+
+  const header = rows[0].map((h) => h.trim().toLowerCase());
+  const colIndex = (name: string, fallbackIdx: number) => {
+    const idx = header.indexOf(name.toLowerCase());
+    return idx >= 0 ? idx : fallbackIdx;
+  };
+
+  const idxNama = colIndex('Nama Kegiatan Main', 1);
+  const idxUsia = colIndex('Kelompok Usia', 2);
+  const idxSentra = colIndex('Sentra / Area', 3);
+  const idxTema = colIndex('Tema', 4);
+  const idxSubtema = colIndex('Subtema', 5);
+  const idxDurasi = colIndex('Durasi (Menit)', 6);
+  const idxLooseParts = colIndex('Alat & Bahan Loose Parts', 7);
+  const idxCapaian = colIndex('Tujuan Capaian Anak', 8);
+  const idxLangkah = colIndex('Langkah-langkah Ringkas', 9);
+  const idxPemantik = colIndex('Pertanyaan Pemantik', 10);
+
+  const now = Date.now();
+  return rows
+    .slice(1)
+    .map((cols, rowIdx): PlayActivity | null => {
+      const namaKegiatan = (cols[idxNama] ?? '').trim();
+      if (!namaKegiatan) return null;
+
+      const usiaRaw = (cols[idxUsia] ?? '').toLowerCase();
+      const usia: AgeGroup =
+        usiaRaw.includes('5–6') || usiaRaw.includes('5-6') || usiaRaw.includes('kelompok b')
+          ? '5-6'
+          : '4-5';
+
+      const sentraRaw = (cols[idxSentra] ?? '').trim();
+      const sentra: SentraType =
+        SENTRA_LIST.find((s) => s.toLowerCase() === sentraRaw.toLowerCase()) ??
+        SENTRA_LIST[0];
+
+      const temaRaw = (cols[idxTema] ?? '').trim();
+      const tema: TemaType =
+        TEMA_LIST.find((t) => t.toLowerCase() === temaRaw.toLowerCase()) ??
+        TEMA_LIST[0];
+
+      const subTema = (cols[idxSubtema] ?? '').trim() || 'Eksplorasi Tema';
+      const durasiParsed = parseInt((cols[idxDurasi] ?? '45').trim(), 10);
+      const durasiMenit = Number.isFinite(durasiParsed) && durasiParsed > 0 ? durasiParsed : 45;
+
+      const looseParts = (cols[idxLooseParts] ?? '')
+        .split(/\r?\n/)
+        .map((line) => line.replace(/^\s*\d+\.\s*/, '').trim())
+        .filter(Boolean);
+
+      const capaianLines = (cols[idxCapaian] ?? '')
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean);
+      const tujuanCapaian = capaianLines.map((line) => {
+        const match = line.match(/^\[([^\]]+)\]\s*(.*)$/);
+        const rawElem = match?.[1]?.trim() ?? '';
+        const elemen: CapaianElement =
+          rawElem === 'Nilai Agama & Budi Pekerti' ||
+          rawElem === 'Jati Diri' ||
+          rawElem === 'Dasar Literasi & STEAM'
+            ? rawElem
+            : 'Dasar Literasi & STEAM';
+        return {
+          elemen,
+          deskripsi: (match?.[2] ?? line).trim(),
+        };
+      });
+
+      const langkahLines = (cols[idxLangkah] ?? '')
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean);
+      const tahapan: Array<'Pembukaan' | 'Inti' | 'Refleksi'> = [
+        'Pembukaan',
+        'Inti',
+        'Refleksi',
+      ];
+      const langkahRingkas = tahapan.map((tahap, stepIdx) => {
+        const matched = langkahLines.find((l) =>
+          l.toLowerCase().startsWith(tahap.toLowerCase() + ':')
+        );
+        const rawLine = matched ?? langkahLines[stepIdx] ?? '';
+        const instruksi = rawLine.replace(/^(Pembukaan|Inti|Refleksi)\s*:\s*/i, '').trim();
+        return {
+          tahap,
+          instruksi: instruksi || '-',
+        };
+      });
+
+      const pertanyaanPemantik = (cols[idxPemantik] ?? '')
+        .split(/\r?\n/)
+        .map((q) => q.replace(/^[-•"]\s*/, '').replace(/"$/, '').trim())
+        .filter(Boolean);
+
+      return {
+        id: `csv-${now}-${rowIdx}`,
+        namaKegiatan,
+        sentra,
+        tema,
+        subTema,
+        usia,
+        durasiMenit,
+        looseParts: looseParts.length > 0 ? looseParts : ['Bahan loose parts sesuai sentra'],
+        tujuanCapaian:
+          tujuanCapaian.length > 0
+            ? tujuanCapaian
+            : [{ elemen: 'Dasar Literasi & STEAM', deskripsi: 'Anak bereksplorasi aktif saat bermain.' }],
+        langkahRingkas,
+        pertanyaanPemantik,
+        isCustom: true,
+      };
+    })
+    .filter((item): item is PlayActivity => item !== null);
+}
 
 export function formatActivityCopyText(activity: PlayActivity): string {
   const lines: string[] = [
